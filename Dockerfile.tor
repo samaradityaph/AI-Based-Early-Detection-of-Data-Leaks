@@ -1,0 +1,16 @@
+FROM debian:bookworm-slim
+
+# Install Tor
+RUN apt-get update && apt-get install -y \
+    tor \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create tor user directories
+RUN mkdir -p /var/lib/tor && chown -R debian-tor:debian-tor /var/lib/tor
+
+# Expose SOCKS and Control ports
+EXPOSE 9050 9051
+
+# Run Tor as foreground process
+USER debian-tor
+CMD ["tor", "-f", "/etc/tor/torrc"]

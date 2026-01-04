@@ -1,0 +1,68 @@
+services:
+  # VPN Container - Gluetun (supports free VPNs like ProtonVPN)
+  vpn:
+    image: qmcgaw/gluetun:latest
+    container_name: darkweb-vpn
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      # ProtonVPN Free (credentials from .env file)
+      - VPN_SERVICE_PROVIDER=protonvpn
+      - OPENVPN_USER=${OPENVPN_USER}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES:-Netherlands}
+      - FREE_ONLY=on
+      - TZ=UTC
+      - UPDATER_PERIOD=24h
+    ports:
+      - "9050:9050"
+      - "9051:9051"
+    volumes:
+      - gluetun_data:/gluetun
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://ipinfo.io" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Tor Container - Routes through VPN
+  tor:
+    build:
+      context: .
+      dockerfile: Dockerfile.tor
+    container_name: darkweb-tor
+    network_mode: service:vpn
+    depends_on:
+      vpn:
+        condition: service_healthy
+    volumes:
+      - ./config/torrc:/etc/tor/torrc:ro
+    restart: unless-stopped
+
+  # Crawler Container - Python Application
+  crawler:
+    build:
+      context: .
+      dockerfile: Dockerfile.crawler
+    container_name: darkweb-crawler
+    network_mode: service:vpn
+    depends_on:
+      - tor
+    volumes:
+      - ./input:/app/input
+      - ./output:/app/output
+      - ./src:/app/src:ro
+    environment:
+      - TOR_PROXY_HOST=127.0.0.1
+      - TOR_PROXY_PORT=9050
+      - TOR_CONTROL_PORT=9051
+      - TOR_CONTROL_PASSWORD=crawler_password
+      - PYTHONUNBUFFERED=1
+    restart: "no"
+    command: python -m src.main
+
+volumes:
+  gluetun_data:

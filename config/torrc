@@ -1,0 +1,26 @@
+# Tor Configuration for Dark Web Crawler
+
+# SOCKS5 Proxy - accessible from other containers
+SocksPort 0.0.0.0:9050
+
+# Control Port for circuit management (stem library)
+ControlPort 0.0.0.0:9051
+HashedControlPassword 16:3E49D6163CCA95F2605B339E07F753C8F567DE4200E33FDF4CC6B84903
+
+# Data directory
+DataDirectory /var/lib/tor
+
+# Logging
+Log notice stdout
+
+# Performance tuning
+CircuitBuildTimeout 30
+LearnCircuitBuildTimeout 1
+MaxCircuitDirtiness 600
+
+# Safety settings
+SafeSocks 1
+TestSocks 0
+
+# Disable exit relay functionality (client only)
+ExitRelay 0

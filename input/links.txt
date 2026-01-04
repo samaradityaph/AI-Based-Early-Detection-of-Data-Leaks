@@ -1,0 +1,14 @@
+# Dark Web Crawler - Links File
+# Add your .onion URLs below, one per line
+# Rate limit thresholds are learned automatically and saved here
+#
+# Format:
+#   http://example.onion
+#     queries_before_ratelimit: 15
+#
+# If no metadata exists for a URL, the threshold is unknown and will be learned
+
+# Example: DuckDuckGo Onion (known working site for testing)
+http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion
+
+# Add your onion links below:

@@ -10,8 +10,8 @@ services:
     environment:
       # ProtonVPN Free (credentials from .env file)
       - VPN_SERVICE_PROVIDER=protonvpn
-      - OPENVPN_USER=${OPENVPN_USER}
-      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD}
+      - OPENVPN_USER=LKWUyi3WNiFQOP4E
+      - OPENVPN_PASSWORD=qMEPASOgQQEJ8642tQ2jmTmjscbWzZTn
       - SERVER_COUNTRIES=${SERVER_COUNTRIES:-Netherlands}
       - FREE_ONLY=on
       - TZ=UTC

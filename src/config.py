@@ -56,3 +56,37 @@ RATE_LIMIT_KEYWORDS = [
     'temporarily blocked',
     'access denied',
 ]
+
+# ============================================================
+# Search Engine Discovery Settings
+# ============================================================
+
+# Enable discovery mode (search engines for URL discovery)
+ENABLE_DISCOVERY_MODE = os.getenv('ENABLE_DISCOVERY_MODE', 'true').lower() == 'true'
+
+# Search Engine Configurations
+SEARCH_ENGINES = {
+    'ahmia': {
+        'base_url': 'http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion',
+        'search_path': '/search/?q={}',
+        'result_selector': '.result a',
+        'rate_limit_delay': 5,  # seconds between searches
+    },
+}
+
+# Default search engine
+DEFAULT_SEARCH_ENGINE = os.getenv('DEFAULT_SEARCH_ENGINE', 'ahmia')
+
+# Leak Detection Keywords (used to build search queries)
+LEAK_KEYWORDS = {
+    'breach_terms': ['breach', 'leak', 'dump', 'hacked', 'compromised', 'exposed'],
+    'data_types': ['database', 'credentials', 'passwords', 'emails', 'combolist'],
+    'action_terms': ['selling', 'free', 'download', 'fullz', 'dox'],
+}
+
+# Search Settings
+MAX_SEARCH_RESULTS_PER_QUERY = int(os.getenv('MAX_SEARCH_RESULTS', '50'))
+DELAY_BETWEEN_SEARCHES = int(os.getenv('DELAY_BETWEEN_SEARCHES', '5'))
+
+# URL Cache for deduplication
+DEDUP_CACHE_FILE = os.getenv('DEDUP_CACHE_FILE', '/app/output/discovered_urls.json')

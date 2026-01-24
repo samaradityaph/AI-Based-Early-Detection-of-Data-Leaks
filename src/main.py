@@ -16,6 +16,9 @@ from .link_checker import LinkChecker, LinkStatus
 from .crawler import TorCrawler
 from .parser import ContentParser
 from .keyword_extractor import KeywordExtractor
+from .search_engine import SearchOrchestrator
+from .query_builder import QueryBuilder
+from .url_cache import URLCache
 
 # Configure logging
 logging.basicConfig(
@@ -31,12 +34,13 @@ logger = logging.getLogger(__name__)
 class DarkWebCrawler:
     """
     Main orchestrator that coordinates:
-    1. Input file management
-    2. Rate limit tracking
-    3. Link checking
-    4. Crawling
-    5. Parsing and keyword extraction
-    6. Output generation
+    1. Search-based URL discovery (NEW)
+    2. Input file management
+    3. Rate limit tracking
+    4. Link checking
+    5. Crawling
+    6. Parsing and keyword extraction
+    7. Output generation
     """
     
     def __init__(self, input_file: str = None, output_dir: str = None):
@@ -44,13 +48,18 @@ class DarkWebCrawler:
         self.output_dir = Path(output_dir or config.OUTPUT_DIR)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
-        # Initialize components
+        # Initialize core components
         self.input_manager = InputManager(self.input_file)
         self.rate_limit_manager = RateLimitManager(self.input_manager)
         self.link_checker = LinkChecker()
         self.crawler = TorCrawler(self.rate_limit_manager)
         self.parser = ContentParser()
         self.keyword_extractor = KeywordExtractor()
+        
+        # Initialize discovery components (NEW)
+        self.search_orchestrator = SearchOrchestrator(self.crawler)
+        self.query_builder = QueryBuilder()
+        self.url_cache = URLCache(config.DEDUP_CACHE_FILE)
         
         self.results: List[Dict[str, Any]] = []
     
@@ -185,9 +194,69 @@ class DarkWebCrawler:
             result['error'] = str(e)[:200]
             return result
     
+    def discover_mode(self) -> List[str]:
+        """
+        Run search-based discovery to find new URLs.
+        Parses input file for @search: and @target: directives.
+        
+        Returns:
+            List of newly discovered URLs (not seen before)
+        """
+        logger.info("=" * 60)
+        logger.info("Running Discovery Mode")
+        logger.info("=" * 60)
+        
+        search_queries = []
+        target_queries = []
+        
+        # Parse input file for search directives
+        try:
+            with open(self.input_file, 'r', encoding='utf-8') as f:
+                for line in f:
+                    parsed = self.query_builder.parse_input_line(line)
+                    if parsed['type'] == 'search':
+                        search_queries.append(parsed['value'])
+                    elif parsed['type'] == 'target':
+                        # Expand target into multiple queries
+                        target_queries.extend(
+                            self.query_builder.build_targeted_query(parsed['value'])
+                        )
+        except Exception as e:
+            logger.error(f"Error reading input file: {e}")
+        
+        # Combine all queries
+        all_queries = search_queries + target_queries
+        
+        if not all_queries:
+            # No search directives found, use default keyword combinations
+            logger.info("No search directives found, using default keyword queries")
+            all_queries = self.query_builder.build_queries()[:5]  # Limit default queries
+        
+        logger.info(f"Executing {len(all_queries)} search queries")
+        
+        # Run discovery
+        all_discovered = self.search_orchestrator.discover_urls(all_queries)
+        
+        # Filter to only new URLs
+        new_urls = []
+        for url in all_discovered:
+            if self.url_cache.is_new(url):
+                self.url_cache.add(url)
+                new_urls.append(url)
+                logger.info(f"Discovered new URL: {url}")
+            else:
+                logger.debug(f"Skipping duplicate: {url}")
+        
+        # Save cache
+        self.url_cache.save()
+        
+        logger.info(f"Discovery complete: {len(new_urls)} new URLs found")
+        return new_urls
+    
     def run(self) -> None:
         """
         Run the crawler on all links in the input file.
+        If discovery mode is enabled, first discovers URLs via search engines.
         """
         logger.info("=" * 60)
         logger.info("Dark Web Crawler Starting")
@@ -198,14 +267,20 @@ class DarkWebCrawler:
             logger.error("Exiting: Tor not available")
             return
         
-        # Get links
+        # Get static links from input file
         links = self.input_manager.get_links()
         
+        # Step 0: Discovery mode (if enabled)
+        if config.ENABLE_DISCOVERY_MODE:
+            discovered_urls = self.discover_mode()
+            links.extend(discovered_urls)
+            logger.info(f"Added {len(discovered_urls)} discovered URLs to queue")
+        
         if not links:
-            logger.warning("No links found in input file")
+            logger.warning("No links found in input file and no URLs discovered")
             return
         
-        logger.info(f"Found {len(links)} links to process")
+        logger.info(f"Total {len(links)} links to process")
         
         # Process each link
         for i, url in enumerate(links, 1):

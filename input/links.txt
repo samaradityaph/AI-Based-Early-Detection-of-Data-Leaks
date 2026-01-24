@@ -1,14 +1,35 @@
-# Dark Web Crawler - Links File
-# Add your .onion URLs below, one per line
+# Dark Web Crawler - Links and Search Configuration
+# ==================================================
+#
+# Supported formats:
+#   1. Direct URLs:       http://example.onion
+#   2. Search queries:    @search: breach database
+#   3. Target searches:   @target: companyname.com
+#
 # Rate limit thresholds are learned automatically and saved here
-#
-# Format:
-#   http://example.onion
-#     queries_before_ratelimit: 15
-#
-# If no metadata exists for a URL, the threshold is unknown and will be learned
+
+# ==================================================
+# Static .onion URLs (Direct crawl targets)
+# ==================================================
 
 # Example: DuckDuckGo Onion (known working site for testing)
 http://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion
 
-# Add your onion links below:
+# ==================================================
+# Search Queries (Discover new URLs via search engines)
+# ==================================================
+# These will search Ahmia for relevant .onion sites
+
+@search: data breach
+@search: database leak
+@search: credentials dump
+
+# ==================================================
+# Target Searches (Search for specific company/domain)
+# ==================================================
+# Expands to: "target breach", "target leak", "target dump", etc.
+
+# @target: examplecorp.com
+# @target: targetbank.com
+
+# Add your search queries and targets below:

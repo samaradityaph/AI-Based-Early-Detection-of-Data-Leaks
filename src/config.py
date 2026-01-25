@@ -56,3 +56,26 @@ RATE_LIMIT_KEYWORDS = [
     'temporarily blocked',
     'access denied',
 ]
+
+# ========================================
+# Auto-Crawl Settings
+# ========================================
+AUTO_FOLLOW_LINKS = True                    # Enable automatic link following
+MAX_CRAWL_DEPTH = 3                         # Maximum link-following depth from seed URLs
+MAX_URLS_PER_DOMAIN = 50                    # Maximum URLs to crawl per domain
+MAX_TOTAL_URLS = 500                        # Maximum total URLs to crawl per run
+VISITED_URL_TTL = 1800                      # 30 minutes in seconds
+FOLLOW_EXTERNAL_ONION = True                # Follow external .onion links
+FOLLOW_CLEARNET = False                     # Don't follow clearnet links by default
+
+# Bot Trap Avoidance Patterns
+TRAP_URL_PATTERNS = [
+    'logout', 'signout', 'log-out', 'sign-out',
+    'delete', 'remove', 'unsubscribe',
+    'trap', 'honeypot', 'honey-pot',
+    'spider', 'crawler', 'bot',
+    'captcha', 'verify', 'human',
+    '/wp-admin', '/admin', '/administrator',
+]
+MAX_QUERY_PARAMS = 5                        # Max query parameters before considering suspicious
+

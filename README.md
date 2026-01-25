@@ -7,6 +7,8 @@ A dockerized Python-based crawler that routes traffic through **VPN → Tor** to
 - **VPN + Tor Architecture**: Traffic flows through VPN, then Tor for dual-layer anonymity
 - **Free VPN Support**: Uses ProtonVPN Free or Windscribe Free (no paid subscription needed)
 - **Adaptive Rate Limiting**: Learns rate limit thresholds per domain and proactively rotates circuits
+- **Automatic Link Following**: Discovers and crawls links automatically with configurable depth limits
+- **Bot Trap Avoidance**: Smart filtering to avoid honeypots, hidden links, and anti-scraper traps
 - **Link Checking**: HEAD requests before full crawl to minimize rate limit risk
 - **Keyword Extraction**: NLP-based keyword extraction using RAKE algorithm
 - **File Detection**: Identifies files with direct download links
@@ -149,6 +151,25 @@ DELAY_BETWEEN_REQUESTS = 2   # Delay between requests
 TOP_KEYWORDS_COUNT = 20      # Number of keywords to extract
 ```
 
+### Auto-Crawl Settings
+
+```python
+AUTO_FOLLOW_LINKS = True     # Enable automatic link following
+MAX_CRAWL_DEPTH = 3          # Maximum link-following depth from seed URLs
+MAX_URLS_PER_DOMAIN = 50     # Maximum URLs to crawl per domain
+MAX_TOTAL_URLS = 500         # Maximum total URLs to crawl per run
+VISITED_URL_TTL = 1800       # 30 minutes - time before URLs can be re-crawled
+FOLLOW_EXTERNAL_ONION = True # Follow external .onion links
+FOLLOW_CLEARNET = False      # Don't follow clearnet links by default
+```
+
+### Bot Trap Avoidance
+
+The crawler automatically filters out suspicious links:
+- **Trap URLs**: `/logout`, `/trap`, `/honeypot`, `/wp-admin`, etc.
+- **Hidden Links**: CSS `display:none`, off-screen positioning, zero dimensions
+- **Suspicious Patterns**: Too many query parameters, suspicious anchor text
+
 ## Project Structure
 
 ```
@@ -166,14 +187,16 @@ TOP_KEYWORDS_COUNT = 20      # Number of keywords to extract
 │   ├── client.ovpn          # Your VPN config (you provide)
 │   └── README.md            # VPN setup instructions
 └── src/
-    ├── main.py              # Main orchestrator
+    ├── main.py              # Main orchestrator with auto-crawl
     ├── config.py            # Configuration settings
     ├── input_manager.py     # Input file management
     ├── rate_limit_manager.py # Adaptive rate limiting
     ├── link_checker.py      # Link availability checking
     ├── crawler.py           # HTTP crawler
     ├── parser.py            # Content parser
-    └── keyword_extractor.py # NLP keyword extraction
+    ├── keyword_extractor.py # NLP keyword extraction
+    ├── visited_tracker.py   # URL deduplication with TTL (NEW)
+    └── link_filter.py       # Bot trap avoidance (NEW)
 ```
 
 ## Requirements

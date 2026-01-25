@@ -1,13 +1,17 @@
 """
 Main Orchestrator - Entry point for the Dark Web Crawler.
+Supports automatic link discovery and recursive crawling.
 """
 import json
 import logging
 import time
 import sys
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple, Optional
+from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from . import config
 from .input_manager import InputManager
@@ -16,6 +20,8 @@ from .link_checker import LinkChecker, LinkStatus
 from .crawler import TorCrawler
 from .parser import ContentParser
 from .keyword_extractor import KeywordExtractor
+from .visited_tracker import VisitedTracker
+from .link_filter import LinkFilter, LinkInfo
 
 # Configure logging
 logging.basicConfig(
@@ -28,6 +34,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class CrawlTask:
+    """Represents a URL to crawl with its metadata."""
+    url: str
+    depth: int = 0
+    source_url: Optional[str] = None  # URL that discovered this link
+
+
 class DarkWebCrawler:
     """
     Main orchestrator that coordinates:
@@ -37,6 +51,7 @@ class DarkWebCrawler:
     4. Crawling
     5. Parsing and keyword extraction
     6. Output generation
+    7. Automatic link following (NEW)
     """
     
     def __init__(self, input_file: str = None, output_dir: str = None):
@@ -44,7 +59,7 @@ class DarkWebCrawler:
         self.output_dir = Path(output_dir or config.OUTPUT_DIR)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         
-        # Initialize components
+        # Initialize core components
         self.input_manager = InputManager(self.input_file)
         self.rate_limit_manager = RateLimitManager(self.input_manager)
         self.link_checker = LinkChecker()
@@ -52,7 +67,15 @@ class DarkWebCrawler:
         self.parser = ContentParser()
         self.keyword_extractor = KeywordExtractor()
         
+        # Initialize auto-crawl components
+        self.visited_tracker = VisitedTracker(config.VISITED_URL_TTL)
+        self.link_filter = LinkFilter()
+        
+        # Crawl queue for BFS traversal
+        self.crawl_queue: deque[CrawlTask] = deque()
+        
         self.results: List[Dict[str, Any]] = []
+        self.total_crawled = 0
     
     def _wait_for_tor(self, max_wait: int = 60) -> bool:
         """Wait for Tor to be ready."""
@@ -83,18 +106,141 @@ class DarkWebCrawler:
         logger.error("Tor did not become ready in time")
         return False
     
-    def process_url(self, url: str) -> Dict[str, Any]:
+    def _get_domain(self, url: str) -> str:
+        """Extract domain from URL."""
+        try:
+            return urlparse(url).netloc.lower()
+        except:
+            return url
+    
+    def _should_follow_link(self, url: str, current_depth: int) -> Tuple[bool, str]:
+        """
+        Determine if a discovered link should be followed.
+        
+        Returns:
+            Tuple of (should_follow, reason_if_not)
+        """
+        # Check if auto-follow is enabled
+        if not config.AUTO_FOLLOW_LINKS:
+            return False, "Auto-follow disabled"
+        
+        # Check depth limit
+        if current_depth >= config.MAX_CRAWL_DEPTH:
+            return False, f"Depth limit reached ({current_depth} >= {config.MAX_CRAWL_DEPTH})"
+        
+        # Check total URL limit
+        if self.total_crawled >= config.MAX_TOTAL_URLS:
+            return False, f"Total URL limit reached ({self.total_crawled} >= {config.MAX_TOTAL_URLS})"
+        
+        # Check if already visited
+        if self.visited_tracker.is_visited(url):
+            return False, "Already visited"
+        
+        # Check domain limit
+        domain_count = self.visited_tracker.get_domain_count(url)
+        if domain_count >= config.MAX_URLS_PER_DOMAIN:
+            return False, f"Domain limit reached ({domain_count} >= {config.MAX_URLS_PER_DOMAIN})"
+        
+        # Check link filter (bot trap detection)
+        if not self.link_filter.is_safe_link(url):
+            return False, "Blocked by link filter"
+        
+        return True, ""
+    
+    def _categorize_for_follow(self, url: str, base_url: str) -> Optional[str]:
+        """
+        Categorize a URL for following decision.
+        
+        Returns:
+            'internal', 'external_onion', 'clearnet', or None if shouldn't follow
+        """
+        try:
+            base_domain = self._get_domain(base_url)
+            link_domain = self._get_domain(url)
+            parsed = urlparse(url)
+            
+            # Internal link (same domain)
+            if link_domain == base_domain:
+                return 'internal'
+            
+            # External .onion
+            if '.onion' in link_domain:
+                if config.FOLLOW_EXTERNAL_ONION:
+                    return 'external_onion'
+                return None
+            
+            # Clearnet
+            if parsed.scheme in ('http', 'https'):
+                if config.FOLLOW_CLEARNET:
+                    return 'clearnet'
+                return None
+            
+        except Exception:
+            pass
+        
+        return None
+    
+    def _extract_followable_links(
+        self, 
+        parsed_result: Any, 
+        base_url: str,
+        current_depth: int
+    ) -> List[CrawlTask]:
+        """
+        Extract links from parsed content that should be followed.
+        
+        Returns:
+            List of CrawlTask objects for links to crawl
+        """
+        tasks = []
+        all_links = []
+        
+        # Collect all links
+        all_links.extend(parsed_result.internal_links)
+        
+        if config.FOLLOW_EXTERNAL_ONION:
+            all_links.extend(parsed_result.external_onion_links)
+        
+        if config.FOLLOW_CLEARNET:
+            all_links.extend(parsed_result.clearnet_links)
+        
+        for link_url in all_links:
+            should_follow, reason = self._should_follow_link(link_url, current_depth)
+            
+            if should_follow:
+                # Check category
+                category = self._categorize_for_follow(link_url, base_url)
+                if category:
+                    tasks.append(CrawlTask(
+                        url=link_url,
+                        depth=current_depth + 1,
+                        source_url=base_url
+                    ))
+                    logger.debug(f"Queue link ({category}, depth {current_depth + 1}): {link_url}")
+            else:
+                logger.debug(f"Skip link: {link_url} - {reason}")
+        
+        return tasks
+    
+    def process_url(self, task: CrawlTask) -> Dict[str, Any]:
         """
         Process a single URL through the full pipeline.
         """
+        url = task.url
         result = {
             'url': url,
             'status': 'pending',
             'crawled_at': datetime.now(timezone.utc).isoformat(),
             'response_time_ms': 0,
+            'depth': task.depth,
+            'source_url': task.source_url,
         }
         
         try:
+            # Mark as visited
+            self.visited_tracker.add(url)
+            self.total_crawled += 1
+            
             # Step 1: Link check
             logger.info(f"Checking link: {url}")
             check_result = self.link_checker.check(url)
@@ -176,6 +322,16 @@ class DarkWebCrawler:
                 'headers': dict(list(parsed.headers.items())[:20]),  # Limit headers
             }
             
+            # Step 8: Queue discovered links for auto-crawling
+            if config.AUTO_FOLLOW_LINKS:
+                new_tasks = self._extract_followable_links(parsed, url, task.depth)
+                for new_task in new_tasks:
+                    if not self.visited_tracker.is_visited(new_task.url):
+                        self.crawl_queue.append(new_task)
+                
+                result['discovered_links'] = len(new_tasks)
+                logger.info(f"Discovered {len(new_tasks)} new links to crawl from: {url}")
+            
             logger.info(f"Successfully processed: {url}")
             return result
             
@@ -187,10 +343,15 @@ class DarkWebCrawler:
     
     def run(self) -> None:
         """
-        Run the crawler on all links in the input file.
+        Run the crawler on all links in the input file,
+        automatically following discovered links.
         """
         logger.info("=" * 60)
         logger.info("Dark Web Crawler Starting")
+        logger.info(f"Auto-follow: {config.AUTO_FOLLOW_LINKS}")
+        logger.info(f"Max depth: {config.MAX_CRAWL_DEPTH}")
+        logger.info(f"Max URLs per domain: {config.MAX_URLS_PER_DOMAIN}")
+        logger.info(f"Max total URLs: {config.MAX_TOTAL_URLS}")
         logger.info("=" * 60)
         
         # Wait for Tor
@@ -198,39 +359,82 @@ class DarkWebCrawler:
             logger.error("Exiting: Tor not available")
             return
         
-        # Get links
-        links = self.input_manager.get_links()
+        # Get seed links
+        seed_links = self.input_manager.get_links()
         
-        if not links:
+        if not seed_links:
             logger.warning("No links found in input file")
             return
         
-        logger.info(f"Found {len(links)} links to process")
+        logger.info(f"Found {len(seed_links)} seed links to process")
         
-        # Process each link
-        for i, url in enumerate(links, 1):
-            logger.info(f"[{i}/{len(links)}] Processing: {url}")
+        # Initialize queue with seed links
+        for url in seed_links:
+            self.crawl_queue.append(CrawlTask(
+                url=url,
+                depth=0,
+                source_url=None
+            ))
+            self.visited_tracker.add(url)  # Mark seeds as "queued"
+        
+        # Process queue (BFS)
+        processed_count = 0
+        while self.crawl_queue:
+            # Check total limit
+            if self.total_crawled >= config.MAX_TOTAL_URLS:
+                logger.info(f"Stopping: Total URL limit reached ({config.MAX_TOTAL_URLS})")
+                break
             
-            result = self.process_url(url)
+            task = self.crawl_queue.popleft()
+            processed_count += 1
+            
+            # Log progress
+            queue_size = len(self.crawl_queue)
+            logger.info(
+                f"[{processed_count}] Processing (depth {task.depth}, "
+                f"queue: {queue_size}): {task.url}"
+            )
+            
+            result = self.process_url(task)
             self.results.append(result)
             
             # Delay between requests
-            if i < len(links):
+            if self.crawl_queue:
                 logger.debug(f"Waiting {config.DELAY_BETWEEN_REQUESTS}s before next request")
                 time.sleep(config.DELAY_BETWEEN_REQUESTS)
         
         # Save results
         self.save_results()
         
+        # Print summary
         logger.info("=" * 60)
         logger.info("Crawling Complete")
-        logger.info(f"Processed: {len(self.results)} URLs")
+        logger.info(f"Seed URLs: {len(seed_links)}")
+        logger.info(f"Total processed: {len(self.results)}")
         logger.info(f"Successful: {sum(1 for r in self.results if r['status'] == 'success')}")
+        logger.info(f"Failed: {sum(1 for r in self.results if r['status'] != 'success')}")
+        
+        # Depth breakdown
+        depth_counts = {}
+        for r in self.results:
+            d = r.get('depth', 0)
+            depth_counts[d] = depth_counts.get(d, 0) + 1
+        logger.info(f"By depth: {depth_counts}")
+        
+        # Visited tracker stats
+        stats = self.visited_tracker.get_stats()
+        logger.info(f"Domains crawled: {stats['domains']}")
         logger.info("=" * 60)
     
     def save_results(self) -> None:
         """Save results to JSON file."""
         output_file = self.output_dir / 'results.json'
+        
+        # Calculate stats
+        depth_counts = {}
+        for r in self.results:
+            d = r.get('depth', 0)
+            depth_counts[d] = depth_counts.get(d, 0) + 1
         
         output_data = {
             'crawl_metadata': {
@@ -238,6 +442,9 @@ class DarkWebCrawler:
                 'total_urls': len(self.results),
                 'successful': sum(1 for r in self.results if r['status'] == 'success'),
                 'failed': sum(1 for r in self.results if r['status'] != 'success'),
+                'auto_follow_enabled': config.AUTO_FOLLOW_LINKS,
+                'max_depth': config.MAX_CRAWL_DEPTH,
+                'depth_breakdown': depth_counts,
             },
             'results': self.results
         }
@@ -252,6 +459,7 @@ class DarkWebCrawler:
         self.link_checker.close()
         self.crawler.close()
         self.rate_limit_manager.close()
+        self.visited_tracker.clear()
 
 
 def main():
